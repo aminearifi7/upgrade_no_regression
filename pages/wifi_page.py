@@ -241,27 +241,68 @@ class WifiPage(BasePage):
             return False
 
     def split_vaps(self):
-        """Performs the WiFi VAP splitting sequence: Split Icon -> Apply -> Yes, continue."""
+        """Performs the WiFi VAP splitting sequence and VERIFIES the result."""
         self.logger.info("Starting WiFi VAP split sequence...")
         try:
+            # Check if Split Icon exists - if not, return False to trigger DM fallback as per user request
+            if not self.driver.find_elements(*self.SPLIT_ICON):
+                self.logger.warning("Split Icon not found in WebUI. Triggering DM fallback...")
+                return False
+
             # 1. Click Split Icon
-            self.logger.info("Clicking Split icon...")
             self.click(self.SPLIT_ICON)
             
+            # Check if Apply exists
+            if not self.driver.find_elements(*self.APPLY_BUTTON):
+                self.logger.warning("Apply button not found after Split click. Triggering DM fallback...")
+                return False
+
             # 2. Click Apply
-            self.logger.info("Clicking Apply button...")
             self.click(self.APPLY_BUTTON)
             
             # 3. Confirm with 'Yes, continue'
-            self.logger.info("Confirming VAP split with 'Yes, continue'...")
-            # Using the existing POPUP_OK locator which matches the provided HTML id="popup-ok"
             self.click(self.POPUP_OK)
             
-            self.logger.info("Waiting for VAP split to be processed...")
+            self.logger.info("Waiting for VAP split processing and verifying outcome...")
             self.wait_for_page_load(timeout=60)
-            self.logger.info("VAP split completed successfully.")
+            
+            # 4. VERIFICATION: Look for 2.4G, 5G, and 6G labels in the list
+            self.logger.info("Verifying band presence after split...")
+            found_all = True
+            for band in ["2.4G", "5G", "6G"]:
+                if not self.driver.find_elements(By.XPATH, f"//div[contains(text(), '{band}')]"):
+                    self.logger.warning(f"Band '{band}' not found in UI after split attempt.")
+                    found_all = False
+                    break
+            
+            if found_all:
+                self.logger.info("VAP split verified successfully (all bands present).")
+                return True
+            else:
+                self.logger.error("VAP split verification failed: Not all bands are present in UI.")
+                return False
+
+        except Exception as e:
+            self.logger.error(f"Failed to split VAPs (WebUI): {e}")
+            self.take_screenshot("split_vaps_failed")
+            return False
+
+    def go_to_band_details(self, band_name):
+        """Navigates to the details page for a specific band by clicking the Details button."""
+        # Map band names to their fallback SSIDs to search for either
+        fallback_map = {"2.4G": "242424", "5G": "5555", "6G": "666"}
+        fallback_ssid = fallback_map.get(band_name, "___")
+        
+        self.logger.info(f"Navigating to details for band: {band_name} (checking for label or SSID '{fallback_ssid}')...")
+        try:
+            # Look for a row containing the band name OR the fallback SSID, then find its 'Details' button icon
+            xpath = (f"//div[contains(., '{band_name}') or contains(., '{fallback_ssid}')]"
+                     f"//following::div[contains(@class, 'f-icon_direction_right') or contains(@class, 'direction_right')][1]")
+            
+            self.click((By.XPATH, xpath))
+            self.wait_for_page_load()
             return True
         except Exception as e:
-            self.logger.error(f"Failed to split VAPs: {e}")
-            self.take_screenshot("split_vaps_failed")
+            self.logger.error(f"Failed to navigate to {band_name} details: {e}")
+            self.take_screenshot(f"navigate_{band_name}_failed")
             return False

@@ -10,8 +10,8 @@ class Wifi5Page(BasePage):
     URL_PATH = "#wifi/details/private:5"
 
     # Locators (Assuming identical structure to 2.4GHz)
-    SSID_INPUT = (By.CSS_SELECTOR, "input.basic-input[type='text']")
-    PASSWORD_INPUT = (By.CSS_SELECTOR, "input.basic-input[type='password']")
+    SSID_INPUT = (By.XPATH, "//*[contains(translate(text(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'ssid')]//following::input[1]")
+    PASSWORD_INPUT = (By.XPATH, "//*[contains(translate(text(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'password')]//following::input[1]")
     SECURITY_DROPDOWN_ICON = (By.XPATH, "//div[contains(@class, 'select-placeholder')]//span[contains(@class, 'f-icon_select')]")
     WPA3_PERSONAL_OPTION = (By.CSS_SELECTOR, "#app-app-hgw > div > div.page__container > div.main-content.page__main-content > div.wifi-page > div > div > div.page-view__content > div:nth-child(1) > div > div > div > div > div:nth-child(4) > div > div.label-field__content > div > div > div > div.basic-select__content-container > div > div:nth-child(2) > span")
     
@@ -31,38 +31,46 @@ class Wifi5Page(BasePage):
     SAVE_BUTTON = (By.XPATH, "//div[contains(@class, 'button-basic') and (contains(text(), 'Save') or contains(text(), 'SAVE'))]")
 
     def navigate(self):
-        """Navigates to the WiFi 5GHz details page."""
+        """Navigates to the 5GHz details page using the direct URL fragment."""
         url = f"{Config.BASE_URL}/{self.URL_PATH}"
         self.logger.info(f"Navigating to WiFi 5GHz details page: {url}")
         
-        # Robust navigation with retry if redirected to dashboard
-        self.driver.get(url)
-        time.sleep(3)
+        # Robust navigation: retry up to 3 times if redirected (common in SPA)
+        for attempt in range(3):
+            self.driver.get(url)
+            time.sleep(3)
+            if "details" in self.driver.current_url.lower():
+                self.wait_for_page_load()
+                return True
+            self.logger.warning(f"Navigation attempt {attempt+1} failed (redirected). Retrying...")
         
-        if "details" not in self.driver.current_url.lower():
-             self.logger.warning("Redirected? Attempting direct navigation again...")
-             self.driver.get(url)
-             time.sleep(3)
-             
-        self.wait_for_page_load()
+        return False
+
+    def set_ssid(self, ssid):
+        """Types the SSID into the input field using BasePage logic."""
+        return self.enter_text(self.SSID_INPUT, ssid)
+
+    def set_password(self, password):
+        """Types the password into the input field using BasePage logic."""
+        return self.enter_text(self.PASSWORD_INPUT, password)
+
+    def save_generic(self):
+        """Clicks the Save button and waits for the standard 10s redirect."""
+        self.logger.info("Clicking Save (5GHz) and waiting for redirect...")
+        try:
+            self.click(self.SAVE_BUTTON)
+            time.sleep(10)
+            self.navigate()
+            return True
+        except Exception as e:
+            self.logger.error(f"Failed to save 5GHz settings: {e}")
+            return False
 
     def update_ssid_and_password(self, ssid, password):
-        """Changes the SSID and Password with clearing."""
-        self.logger.info(f"Changing SSID to {ssid} and Password to {password}")
-        try:
-            # SSID
-            ssid_elem = self.find_element(self.SSID_INPUT)
-            ssid_elem.clear()
-            ssid_elem.send_keys(ssid)
-            
-            # Password
-            pass_elem = self.find_element(self.PASSWORD_INPUT)
-            pass_elem.clear()
-            pass_elem.send_keys(password)
-            return True
-        except RecoveryHandledException:
-            self.logger.warning("Recovery happened during WiFi 5GHz SSID/Password update.")
-            return False
+        """Changes the SSID and Password and saves (legacy/combined)."""
+        if self.set_ssid(ssid) and self.set_password(password):
+            return self.save_generic()
+        return False
 
     def select_security_wpa3(self):
         """Selects WPA3 Personal security mode and clicks Save."""

@@ -3,7 +3,10 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.remote.webdriver import WebDriver
 from selenium.common.exceptions import TimeoutException, NoSuchElementException, ElementClickInterceptedException
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from utils.logger import Logger
+from utils.report import Report
+from utils.dm_client import DMClient
 import time
 import os
 from datetime import datetime
@@ -17,77 +20,66 @@ class BasePage:
     
     def __init__(self, driver: WebDriver):
         self.driver = driver
-        self.timeout = 10
+        self.timeout = 20  # Increased from 10s for baseline resilience
         self.logger = Logger().get_logger()
+        self.report = Report()
         self.screenshot_dir = "screenshots"
         # Create screenshots directory if it doesn't exist
         if not os.path.exists(self.screenshot_dir):
             os.makedirs(self.screenshot_dir)
 
-    def wait_for_page_load(self, timeout=30):
-        """Wait for page to be fully loaded and all spinners to disappear."""
-        try:
-            self.logger.info("Waiting for page readyState 'complete'...")
-            WebDriverWait(self.driver, timeout).until(
-                lambda driver: driver.execute_script("return document.readyState") == "complete"
-            )
+    def wait_for_page_load(self, timeout=60):
+        """Waits for the page to be in a ready state and for all spinners to disappear."""
+        self.logger.info("Waiting for page readyState 'complete'...")
+        start_time = time.time()
+        
+        while time.time() - start_time < timeout:
+            try:
+                state = self.driver.execute_script("return document.readyState")
+                if state == 'complete':
+                    break
+            except:
+                pass
+            time.sleep(0.5)
             
-            # Custom polling loop for spinners + Active Error Detection
-            # We replace strict WebDriverWait with a loop to ensure we catch "Error Popups" 
-            # that might be blocking the "Spinner" from disappearing.
-            end_time = time.time() + 60
-            spinners_cleared = False
-            
-            # REMOVED 'popup-background' from this list because it blocks VALID interactive popups
-            # Error popups are handled separately by checks inside the loop.
-            spinner_selectors = [
-                "div.spinner-background",
-                "div.spinner",
-                "[class*='spinner']",
-                "div.loading-overlay",
-                ".f-icon_loading",
-                ".splash",
-                ".loader",
-                ".loading",
-                "div#init-loader"
-            ]
-            
-            while time.time() < end_time:
-                # 1. Check if any spinner is visible
-                # We use find_elements for speed (non-blocking)
-                found_visible_spinner = False
-                for selector in spinner_selectors:
+        # Additional buffer for SPAs to render content
+        time.sleep(1)
+        
+        # Comprehensive spinner detection
+        self.logger.info("Checking for spinners/loading overlays...")
+        spinner_selectors = [
+            "div.spinner-background",
+            "div.spinner",
+            "[class*='spinner']",
+            "div.loading-overlay",
+            ".f-icon_loading",
+            ".splash",
+            ".loader",
+            ".loading",
+            "div#init-loader"
+        ]
+        
+        end_wait = time.time() + 30 # Max 30s additional for spinners
+        while time.time() < end_wait:
+            found_visible_spinner = False
+            for selector in spinner_selectors:
+                try:
                     elements = self.driver.find_elements(By.CSS_SELECTOR, selector)
                     if elements and any(e.is_displayed() for e in elements):
                         found_visible_spinner = True
-                        break # Found one, so we are still loading
-                
-                if not found_visible_spinner:
-                    self.logger.info("All detected spinners are gone.")
-                    spinners_cleared = True
-                    break
-                
-                # 2. If spinner/popup is present, CHECK IF IT IS AN ERROR
-                # The user wants to refresh immediately if it's an error.
-                if self.check_for_unexpected_popups():
-                    # This method triggers refresh and raises RecoveryHandledException
-                    # But since we are inside the method, it returns True (refresh done)
-                    # We should probably let it raise, but check_for_unexpected_popups returns True/False
-                    # Actually, check_for_unexpected_popups raises RecoveryHandledException in my implementation below
-                    # (Wait, let's verify line 206 inside check_for_unexpected_popups)
+                        break
+                except:
                     pass
-
-                time.sleep(0.5)
-
-            if not spinners_cleared:
-                self.logger.warning("Some spinner is still present after 60s wait, attempting to proceed anyway.")
-
-            self.logger.info("Page fully loaded and ready.")
-            time.sleep(1) # Extra buffer
-        except RecoveryHandledException:
-            raise # Ensure recovery skip is propagated
-        except Exception as e:
-            self.logger.warning(f"Page load wait encountered an issue: {e}")
+            
+            if not found_visible_spinner:
+                break
+            
+            # Proactive error check while spinning
+            self.check_for_unexpected_popups()
+            time.sleep(0.5)
+                
+        self.logger.info("Page considered stable.")
+        time.sleep(0.5)
 
     def find_element(self, locator):
         """Finds a visible and clickable element with logging and proactive auto-recovery."""
@@ -104,38 +96,51 @@ class BasePage:
             raise
 
     def click(self, locator):
-        """Clicks on an element. If a popup is detected, it refreshes and skips the step."""
+        """Clicks on an element with automatic WebUI/JS fallback."""
         try:
             self.logger.info(f"Clicking element: {locator}")
-            self.find_element(locator).click()
-            # Post-click wait (User Requirement: "at every click wait until page ready")
-            self.wait_for_page_load()
-        except ElementClickInterceptedException:
-            self.logger.warning(f"Click intercepted for {locator}. Checking for popups...")
-            # check_for_unexpected_popups will raise RecoveryHandledException if a popup is found
-            # which will skip this step entirely.
-            if not self.check_for_unexpected_popups():
-                # If no popup found, it might just be a spinner or temporary overlay
-                self.logger.info("No popup found, waiting for page load and retrying once...")
-                self.wait_for_page_load()
-                self.find_element(locator).click()
+            element = self.find_element(locator)
             
-            # Post-click wait (User Requirement: "at every click wait until page ready")
+            # Try scroll into view first
+            self.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", element)
+            time.sleep(0.5)
+            
+            try:
+                element.click()
+            except (ElementClickInterceptedException, Exception):
+                self.logger.warning(f"Regular click failed for {locator}, trying JS click...")
+                self.driver.execute_script("arguments[0].click();", element)
+                
+            # Post-click wait
             self.wait_for_page_load()
         except RecoveryHandledException:
-            raise # Ensure skip is propagated
+            raise
         except Exception as e:
             self.logger.error(f"Failed to click element {locator}: {e}")
             self.take_screenshot("click_failed")
             raise
 
     def enter_text(self, locator, text: str):
-        """Enters text into an input field with logging."""
+        """Enters text into an input field with manual clear and JS/Keys fallback."""
         try:
             self.logger.info(f"Entering text '{text}' into {locator}")
             element = self.find_element(locator)
+            
+            # Manual clear to be safe
+            element.click()
+            element.send_keys(Keys.CONTROL, "a")
+            element.send_keys(Keys.DELETE)
             element.clear()
-            element.send_keys(text)
+            
+            try:
+                element.send_keys(text)
+            except Exception:
+                self.logger.warning(f"Regular send_keys failed for {locator}, trying JS value set...")
+                self.driver.execute_script(f"arguments[0].value = '{text}';", element)
+                # Dispatch input events for SPA to pick up the change
+                self.driver.execute_script("arguments[0].dispatchEvent(new Event('input', { bubbles: true }));", element)
+                self.driver.execute_script("arguments[0].dispatchEvent(new Event('change', { bubbles: true }));", element)
+                
         except Exception as e:
             self.logger.error(f"Failed to enter text into {locator}: {e}")
             self.take_screenshot("enter_text_failed")
@@ -209,10 +214,12 @@ class BasePage:
                 (By.XPATH, "//*[contains(text(), 'An error has occurred')]"),
                 (By.XPATH, "//*[contains(text(), 'technical error')]"),
                 (By.XPATH, "//*[contains(text(), 'Failed')]"),
+                (By.XPATH, "//*[contains(text(), 'could not')]"),
+                (By.XPATH, "//*[contains(text(), 'Unable to')]"),
                 (By.XPATH, "//*[contains(@class, 'error-message')]"),
                 (By.XPATH, "//div[contains(@class, 'popup-title') and contains(text(), 'Error')]"),
                 (By.XPATH, "//div[contains(@class, 'popup-title') and contains(text(), 'Alert')]"),
-                (By.CSS_SELECTOR, "div.popup-error, div.modal-error")
+                (By.CSS_SELECTOR, "div.popup-error, div.modal-error, div.alert-error")
             ]
             
             for locator in recovery_locators:
@@ -237,4 +244,36 @@ class BasePage:
         except Exception as e:
             self.logger.debug(f"Popup check failed (normal if no popup): {e}")
         
+        return False
+
+    def safe_execute(self, step_name, webui_fn, dm_fn=None):
+        """
+        Executes a step with WebUI and optional DM fallback.
+        1. Try WebUI
+        2. If fails, try DM fallback
+        3. Report result
+        """
+        self.logger.info(f"--- EXECUTING STEP: {step_name} ---")
+        try:
+            if webui_fn():
+                self.report.ok_webui(step_name)
+                return True
+            else:
+                raise Exception(f"{step_name} WebUI function returned False")
+        except (RecoveryHandledException, Exception) as e:
+            self.logger.warning(f"{step_name} WebUI failed: {e}")
+            if dm_fn:
+                self.logger.info(f"Attempting DM fallback for: {step_name}")
+                try:
+                    with DMClient(host=self.driver.current_url.split('/')[2].split(':')[0]) as dm:
+                        if dm_fn(dm):
+                            self.report.ok_dm(step_name, "applied via SSH")
+                            return True
+                        else:
+                            self.report.skipped(step_name, "DM fallback returned False")
+                except Exception as e2:
+                    self.logger.error(f"DM fallback failed for {step_name}: {e2}")
+                    self.report.skipped(step_name, f"Both WebUI and DM failed: {e2}")
+            else:
+                self.report.skipped(step_name, f"WebUI failed and no DM fallback available: {e}")
         return False

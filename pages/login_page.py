@@ -12,7 +12,8 @@ class LoginPage(BasePage):
     # Locators
     USERNAME_INPUT = (By.CSS_SELECTOR, "input.basic-input[placeholder='Username']")
     PASSWORD_INPUT = (By.CSS_SELECTOR, "input[type='password']") 
-    LOGIN_BUTTON = (By.CSS_SELECTOR, "div.login__button")
+    LOGIN_BUTTON = (By.XPATH, "//*[@id='app-login']//div[contains(@class, 'login__button')]")
+    LOGIN_BUTTON_TEXT = (By.XPATH, "//div[contains(text(), 'LOGIN')]")
 
     def login(self, url=None):
         """Performs the login action at the specified URL or the default BASE_URL."""
@@ -21,45 +22,26 @@ class LoginPage(BasePage):
         self.logger.info(f"Attempting login at {target_url}...")
         
         try:
-            wait = WebDriverWait(self.driver, 20)
-
-            # Wait for Vue.js to finish mounting before interacting
-            time.sleep(2)
-
-            # 1. Wait until username input is clickable (overlay dismissed)
-            username_element = wait.until(
-                EC.element_to_be_clickable(self.USERNAME_INPUT)
-            )
-
-            # Use JS click to bypass any residual overlay
-            self.driver.execute_script("arguments[0].click();", username_element)
-            username_element.send_keys(Keys.CONTROL, "a")
-            username_element.send_keys(Keys.DELETE)
-            username_element.clear()
+            # 1. Enter Credentials
+            self.enter_text(self.USERNAME_INPUT, "root")
+            self.enter_text(self.PASSWORD_INPUT, "sah")
             
-            # 2. Enter 'root'
-            self.logger.info("Entering 'root' into username")
-            username_element.send_keys("root")
+            # 2. Submit Login
+            self.logger.info("Submitting login...")
+            # Try Enter key on password field first as it's often more reliable than clicking a div
+            password_elem = self.find_element(self.PASSWORD_INPUT)
+            password_elem.send_keys(Keys.ENTER)
             
-            # 3. Enter password
-            self.logger.info("Entering 'sah' into password")
-            password_element = wait.until(
-                EC.element_to_be_clickable(self.PASSWORD_INPUT)
-            )
-            self.driver.execute_script("arguments[0].click();", password_element)
-            password_element.clear()
-            password_element.send_keys("sah")
+            time.sleep(3)
             
-            # 4. Click Login
-            login_btn = wait.until(
-                EC.element_to_be_clickable(self.LOGIN_BUTTON)
-            )
-            self.driver.execute_script("arguments[0].click();", login_btn)
-            self.logger.info("Login submitted.")
+            # 3. Handle failure to redirect
+            if "login" in self.driver.current_url.lower():
+                self.logger.warning("Still on login page after ENTER. Clicking LOGIN button...")
+                # Use a broader locator for the login button that is less likely to be stale
+                self.click(self.LOGIN_BUTTON)
             
-            # 5. Wait until next page is fully loaded
-            self.logger.info("Waiting for next page to load...")
-            time.sleep(10) 
+            self.wait_for_page_load()
+            self.logger.info("Login process completed.")
             
         except Exception as e:
             self.logger.error(f"Login failed: {e}")

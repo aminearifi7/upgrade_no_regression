@@ -1,165 +1,81 @@
-"""
-DM Client — SSH fallback via paramiko + ubus-cli.
-Used when WebUI automation fails to configure a parameter.
-"""
-import time
 import paramiko
+import time
 from utils.logger import Logger
-
+from utils.config import Config
 
 class DMClient:
-    """
-    Connects to the HGW via SSH and executes ubus-cli commands
-    as a fallback when WebUI automation fails.
-
-    Usage:
-        with DMClient() as dm:
-            dm.set_wifi_ssids("amine_prpl_24", "amine_prpl_5ghz", "amine_prpl_6ghz")
-    """
-
-    SSH_HOST     = "192.168.3.5"
-    SSH_USER     = "root"
-    SSH_PASSWORD = "sah"
-    SSH_PORT     = 22
-    TIMEOUT      = 15  # seconds per command
-
-    def __init__(self):
-        self.logger = Logger().get_logger()
+    """SSH Client to interact with the Home Gateway via CLI (Data Model / ubus)."""
+    
+    def __init__(self, host="192.168.1.1", port=22, username="root", password="sah"):
+        self.host = host
+        self.port = port
+        self.username = username
+        self.password = password
         self.client = None
-
-    # ------------------------------------------------------------------
-    # Context manager support
-    # ------------------------------------------------------------------
+        self.logger = Logger().get_logger()
 
     def __enter__(self):
         self.connect()
         return self
 
-    def __exit__(self, *_):
+    def __exit__(self, exc_type, exc_val, exc_tb):
         self.disconnect()
 
-    # ------------------------------------------------------------------
-    # Connection
-    # ------------------------------------------------------------------
-
     def connect(self):
-        """Open SSH connection to the HGW."""
-        self.logger.info(f"[DM] Connecting to {self.SSH_HOST} via SSH...")
-        self.client = paramiko.SSHClient()
-        self.client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-        self.client.connect(
-            hostname=self.SSH_HOST,
-            port=self.SSH_PORT,
-            username=self.SSH_USER,
-            password=self.SSH_PASSWORD,
-            timeout=10,
-            look_for_keys=False,
-            allow_agent=False,
-        )
-        self.logger.info("[DM] SSH connection established.")
+        """Establishes SSH connection."""
+        try:
+            self.logger.info(f"Connecting to SSH {self.username}@{self.host}...")
+            self.client = paramiko.SSHClient()
+            self.client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            self.client.connect(
+                hostname=self.host,
+                port=self.port,
+                username=self.username,
+                password=self.password,
+                timeout=10
+            )
+            self.logger.info("SSH connection established.")
+        except Exception as e:
+            self.logger.error(f"SSH connection failed: {e}")
+            raise
 
     def disconnect(self):
-        """Close SSH connection."""
+        """Closes SSH connection."""
         if self.client:
             self.client.close()
-            self.client = None
-            self.logger.info("[DM] SSH connection closed.")
+            self.logger.info("SSH connection closed.")
 
-    # ------------------------------------------------------------------
-    # Core: run commands inside ubus-cli interactive shell
-    # ------------------------------------------------------------------
-
-    def run_ubus_commands(self, commands: list[str]) -> bool:
-        """
-        Opens an interactive ubus-cli shell and runs a list of DM commands.
-        Each command is a string like: Device.WiFi.SSID.vap2g0priv.SSID=my_ssid
-
-        Returns True if all commands executed without error, False otherwise.
-        """
+    def execute_command(self, command):
+        """Executes a command and raises an exception if it fails."""
         if not self.client:
-            self.logger.error("[DM] SSH client not connected.")
-            return False
-
-        try:
-            self.logger.info(f"[DM] Opening ubus-cli shell to run {len(commands)} command(s)...")
-            channel = self.client.invoke_shell()
-            channel.settimeout(self.TIMEOUT)
-
-            # Wait for shell prompt
-            time.sleep(1)
-            self._flush(channel)
-
-            # Launch ubus-cli
-            channel.send("ubus-cli\n")
-            time.sleep(2)
-            output = self._read(channel)
-            self.logger.info(f"[DM] ubus-cli started. Output: {output.strip()[:200]}")
-
-            # Send each DM command
-            for cmd in commands:
-                self.logger.info(f"[DM] Sending command: {cmd}")
-                channel.send(f"{cmd}\n")
-                time.sleep(1.5)
-                result = self._read(channel)
-                self.logger.info(f"[DM] Response: {result.strip()[:200]}")
-
-                # Basic error detection
-                if any(err in result.lower() for err in ["error", "failed", "invalid", "unknown"]):
-                    self.logger.error(f"[DM] Command failed: {cmd} → {result.strip()[:200]}")
-                    channel.send("exit\n")
-                    channel.close()
-                    return False
-
-            # Exit ubus-cli cleanly
-            channel.send("exit\n")
-            time.sleep(0.5)
-            channel.close()
-
-            self.logger.info("[DM] All ubus-cli commands executed successfully.")
-            return True
-
-        except Exception as e:
-            self.logger.error(f"[DM] ubus-cli execution failed: {e}")
-            return False
-
-    # ------------------------------------------------------------------
-    # WiFi SSID fallback
-    # ------------------------------------------------------------------
-
-    def set_wifi_ssids(self, ssid_24: str, ssid_5: str, ssid_6: str) -> bool:
-        """Set SSID for all 3 bands via DM (ubus-cli fallback)."""
-        self.logger.info(f"[DM] Setting WiFi SSIDs: 2.4={ssid_24} | 5={ssid_5} | 6={ssid_6}")
-        commands = [
-            f"Device.WiFi.SSID.vap2g0priv.SSID={ssid_24}",
-            f"Device.WiFi.SSID.vap5g0priv.SSID={ssid_5}",
-            f"Device.WiFi.SSID.vap6g0priv.SSID={ssid_6}",
-        ]
-        return self.run_ubus_commands(commands)
-
-    def set_wifi_password(self, vap: str, password: str) -> bool:
-        """Set WiFi password for a specific VAP via DM."""
-        self.logger.info(f"[DM] Setting password for VAP: {vap}")
-        commands = [f"Device.WiFi.AccessPoint.{vap}.Security.KeyPassphrase={password}"]
-        return self.run_ubus_commands(commands)
-
-    def set_wifi_security(self, vap: str, mode: str = "WPA3-Personal") -> bool:
-        """Set WiFi security mode for a specific VAP via DM."""
-        self.logger.info(f"[DM] Setting security mode '{mode}' for VAP: {vap}")
-        commands = [f"Device.WiFi.AccessPoint.{vap}.Security.ModeEnabled={mode}"]
-        return self.run_ubus_commands(commands)
-
-    # ------------------------------------------------------------------
-    # Helpers
-    # ------------------------------------------------------------------
-
-    def _read(self, channel, delay: float = 0.5) -> str:
-        """Read available output from the channel."""
-        time.sleep(delay)
-        output = ""
-        while channel.recv_ready():
-            output += channel.recv(4096).decode("utf-8", errors="ignore")
+            raise Exception("Not connected to SSH.")
+        
+        self.logger.info(f"Executing SSH command: {command}")
+        stdin, stdout, stderr = self.client.exec_command(command)
+        output = stdout.read().decode().strip()
+        error = stderr.read().decode().strip()
+        
+        if error and ("failed" in error.lower() or "not found" in error.lower() or "error" in error.lower()):
+            self.logger.error(f"SSH command failed: {error}")
+            raise Exception(f"SSH command failed: {error}")
+        
+        if error:
+            self.logger.warning(f"SSH command stderr (non-fatal): {error}")
+            
         return output
 
-    def _flush(self, channel):
-        """Discard any pending output."""
-        self._read(channel)
+    def set_wifi_ssids(self, ssid24="242424", ssid5="5555", ssid6="666"):
+        """Sets SSIDs for all bands via ubus-cli as a split-vaps fallback."""
+        self.logger.info(f"Splitting WiFi SSIDs via ubus-cli DM (2.4G={ssid24}, 5G={ssid5}, 6G={ssid6})...")
+        cmds = [
+            f"ubus-cli 'Device.WiFi.SSID.vap2g0priv.SSID={ssid24}'",
+            f"ubus-cli 'Device.WiFi.SSID.vap5g0priv.SSID={ssid5}'",
+            f"ubus-cli 'Device.WiFi.SSID.vap6g0priv.SSID={ssid6}'"
+        ]
+        try:
+            for cmd in cmds:
+                self.execute_command(cmd)
+            return True
+        except Exception as e:
+            self.logger.error(f"Failed to set SSIDs via ubus-cli: {e}")
+            return False
