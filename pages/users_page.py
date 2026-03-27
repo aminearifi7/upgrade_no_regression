@@ -9,6 +9,7 @@ class UsersPage(BasePage):
     # Using the CSS selectors provided by the user
     ADMIN_PASSWORD_INPUT = (By.CSS_SELECTOR, "#app-app-hgw > div > div.page__container > div.main-content.page__main-content > div.users-page > div > div > div.page-view__content > div > div > div > div > div > div:nth-child(2) > div > div.label-field__content > div > input")
     ADMIN_PASSWORD_CONFIRM_INPUT = (By.CSS_SELECTOR, "#app-app-hgw > div > div.page__container > div.main-content.page__main-content > div.users-page > div > div > div.page-view__content > div > div > div > div > div > div:nth-child(3) > div > div.label-field__content > div > input")
+    SAVE_BUTTON = (By.XPATH, "//div[contains(@class, 'button-basic') and (contains(text(), 'Save') or contains(text(), 'SAVE'))]")
 
     def navigate(self, base_url=None):
         """Navigates to the Users page."""
@@ -29,6 +30,10 @@ class UsersPage(BasePage):
             # 2. Fill confirmation password field
             self.enter_text(self.ADMIN_PASSWORD_CONFIRM_INPUT, password)
             self.logger.info("Entered text into second password field.")
+            
+            # 3. Click Save
+            self.logger.info("Clicking Save and waiting for process...")
+            self.click(self.SAVE_BUTTON)
             
             return True
         except Exception as e:

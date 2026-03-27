@@ -76,7 +76,30 @@ def main():
         else:
             logger.warning("Could not verify Advanced Mode switch.")
             
+        # 2.1 ACS CONFIGURATION (DM)
+        logger.info("\n--- STEP 2.1: ACS CONFIGURATION (DM) ---")
+        acs_success = False
+        for attempt in range(1, 4):
+            try:
+                with DMClient(host="192.168.1.1") as dm:
+                    if dm.configure_acs():
+                        logger.info("[REPORT] ACS Configuration -> OK_DM")
+                        acs_success = True
+                        break
+                    else:
+                        logger.error(f"ACS configuration attempt {attempt} returned False.")
+            except Exception as e:
+                logger.warning(f"ACS configuration attempt {attempt} failed: {e}")
+            
+            if attempt < 3:
+                logger.info("Retrying ACS configuration in 10 seconds...")
+                time.sleep(10)
+        
+        if not acs_success:
+            logger.error("[REPORT] ACS Configuration -> FAILED after all attempts")
+            
         # 3. LAN PAGE CONFIGURATION
+        logger.info("\n--- STEP 3: LAN PAGE CONFIGURATION ---")
         lan_page.safe_execute(
             "LAN Configuration",
             webui_fn=lambda: (lan_page.navigate(), lan_page.configure_ips("192.168.3.5", "192.168.3.6", "192.168.3.250"), lan_page.apply_changes())[2]
@@ -154,38 +177,59 @@ def main():
         # STEP 7: WIFI 2.4GHz DETAILS PHASE
         # ============================================================
         if wifi24_page.navigate():
+            def fallback_ssid_24(dm):
+                res = dm.set_vap_ssid("vap2g0priv", "amine_prpl_24")
+                if res:
+                    driver.get(f"{new_url}/#wifi/")
+                    time.sleep(5)
+                    wifi24_page.navigate()
+                return res
+
+            def fallback_pwd_24(dm):
+                res = dm.set_vap_password("vap2g0priv", "amine123")
+                if res:
+                    driver.get(f"{new_url}/#wifi/")
+                    time.sleep(5)
+                    wifi24_page.navigate()
+                return res
+
+            def fallback_sec_24(dm):
+                res = dm.set_vap_security_mode("vap2g0priv", "WPA3-Personal")
+                if res:
+                    driver.get(f"{new_url}/#wifi/")
+                    time.sleep(5)
+                    wifi24_page.navigate()
+                return res
+
             # 7a. SSID
             wifi24_page.safe_execute(
                 "WiFi 2.4GHz SSID",
-                webui_fn=lambda: wifi24_page.set_ssid("amine_prpl_24")
+                webui_fn=lambda: wifi24_page.set_ssid_and_save("amine_prpl_24"),
+                dm_fn=fallback_ssid_24
             )
 
             # 7b. Password
             wifi24_page.safe_execute(
                 "WiFi 2.4GHz Password",
-                webui_fn=lambda: wifi24_page.set_password("amine123")
+                webui_fn=lambda: wifi24_page.set_password_and_save("amine123"),
+                dm_fn=fallback_pwd_24
             )
 
-            # 7c. Save
-            wifi24_page.safe_execute(
-                "WiFi 2.4GHz Save",
-                webui_fn=lambda: wifi24_page.save_generic()
-            )
-
-            # 7d. WPA3 Security
+            # 7c. WPA3 Security
             wifi24_page.safe_execute(
                 "WiFi 2.4GHz WPA3",
-                webui_fn=lambda: wifi24_page.select_security_wpa3()
+                webui_fn=lambda: wifi24_page.select_security_wpa3(),
+                dm_fn=fallback_sec_24
             )
 
-            # 7e. MAC Filtering
+            # 7d. MAC Filtering
             wifi24_page.safe_execute(
                 "WiFi 2.4GHz MAC Filter",
                 webui_fn=lambda: wifi24_page.toggle_radio_and_apply(locator=wifi24_page.MAC_FILTER_ALLOW_RADIO) and \
                                  wifi24_page.toggle_radio_and_apply(locator=wifi24_page.MAC_FILTER_DISABLE_RADIO)
             )
 
-            # 7f. Device selection
+            # 7e. Device selection
             wifi24_page.safe_execute(
                 "WiFi 2.4GHz Device Selection",
                 webui_fn=lambda: wifi24_page.select_first_device_and_apply()
@@ -205,38 +249,59 @@ def main():
         # STEP 8: WIFI 5GHz DETAILS PHASE
         # ============================================================
         if wifi5_page.navigate():
+            def fallback_ssid_5(dm):
+                res = dm.set_vap_ssid("vap5g0priv", "amine_prpl_5ghz")
+                if res:
+                    driver.get(f"{new_url}/#wifi/")
+                    time.sleep(5)
+                    wifi5_page.navigate()
+                return res
+
+            def fallback_pwd_5(dm):
+                res = dm.set_vap_password("vap5g0priv", "amine123")
+                if res:
+                    driver.get(f"{new_url}/#wifi/")
+                    time.sleep(5)
+                    wifi5_page.navigate()
+                return res
+
+            def fallback_sec_5(dm):
+                res = dm.set_vap_security_mode("vap5g0priv", "WPA3-Personal")
+                if res:
+                    driver.get(f"{new_url}/#wifi/")
+                    time.sleep(5)
+                    wifi5_page.navigate()
+                return res
+
             # 8a. SSID
             wifi5_page.safe_execute(
                 "WiFi 5GHz SSID",
-                webui_fn=lambda: wifi5_page.set_ssid("amine_prpl_5ghz")
+                webui_fn=lambda: wifi5_page.set_ssid_and_save("amine_prpl_5ghz"),
+                dm_fn=fallback_ssid_5
             )
 
             # 8b. Password
             wifi5_page.safe_execute(
                 "WiFi 5GHz Password",
-                webui_fn=lambda: wifi5_page.set_password("amine123")
+                webui_fn=lambda: wifi5_page.set_password_and_save("amine123"),
+                dm_fn=fallback_pwd_5
             )
 
-            # 8c. Save
-            wifi5_page.safe_execute(
-                "WiFi 5GHz Save",
-                webui_fn=lambda: wifi5_page.save_generic()
-            )
-
-            # 8d. WPA3 Security
+            # 8c. WPA3 Security
             wifi5_page.safe_execute(
                 "WiFi 5GHz WPA3",
-                webui_fn=lambda: wifi5_page.select_security_wpa3()
+                webui_fn=lambda: wifi5_page.select_security_wpa3(),
+                dm_fn=fallback_sec_5
             )
 
-            # 8e. MAC Filtering
+            # 8d. MAC Filtering
             wifi5_page.safe_execute(
                 "WiFi 5GHz MAC Filter",
                 webui_fn=lambda: wifi5_page.toggle_radio_and_apply(locator=wifi5_page.MAC_FILTER_ALLOW_RADIO) and \
                                  wifi5_page.toggle_radio_and_apply(locator=wifi5_page.MAC_FILTER_DISABLE_RADIO)
             )
 
-            # 8f. Device selection
+            # 8e. Device selection
             wifi5_page.safe_execute(
                 "WiFi 5GHz Device Selection",
                 webui_fn=lambda: wifi5_page.select_first_device_and_apply()
@@ -257,38 +322,59 @@ def main():
         # ============================================================
         # wifi6_page = Wifi6Page(driver) # Already instantiated at the beginning
         if wifi6_page.navigate():
+            def fallback_ssid_6(dm):
+                res = dm.set_vap_ssid("vap6g0priv", "amine_prpl_6ghz")
+                if res:
+                    driver.get(f"{new_url}/#wifi/")
+                    time.sleep(5)
+                    wifi6_page.navigate()
+                return res
+
+            def fallback_pwd_6(dm):
+                res = dm.set_vap_password("vap6g0priv", "amine123")
+                if res:
+                    driver.get(f"{new_url}/#wifi/")
+                    time.sleep(5)
+                    wifi6_page.navigate()
+                return res
+
+            def fallback_sec_6(dm):
+                res = dm.set_vap_security_mode("vap6g0priv", "WPA3-Personal")
+                if res:
+                    driver.get(f"{new_url}/#wifi/")
+                    time.sleep(5)
+                    wifi6_page.navigate()
+                return res
+
             # 9a. SSID
             wifi6_page.safe_execute(
                 "WiFi 6GHz SSID",
-                webui_fn=lambda: wifi6_page.set_ssid("amine_prpl_6ghz")
+                webui_fn=lambda: wifi6_page.set_ssid_and_save("amine_prpl_6ghz"),
+                dm_fn=fallback_ssid_6
             )
 
             # 9b. Password
             wifi6_page.safe_execute(
                 "WiFi 6GHz Password",
-                webui_fn=lambda: wifi6_page.set_password("amine123")
+                webui_fn=lambda: wifi6_page.set_password_and_save("amine123"),
+                dm_fn=fallback_pwd_6
             )
 
-            # 9c. Save
-            wifi6_page.safe_execute(
-                "WiFi 6GHz Save",
-                webui_fn=lambda: wifi6_page.save_generic()
-            )
-
-            # 9d. WPA3 Security
+            # 9c. WPA3 Security
             wifi6_page.safe_execute(
                 "WiFi 6GHz WPA3",
-                webui_fn=lambda: wifi6_page.select_security_wpa3()
+                webui_fn=lambda: wifi6_page.select_security_wpa3(),
+                dm_fn=fallback_sec_6
             )
 
-            # 9c. MAC Filtering
+            # 9d. MAC Filtering
             wifi6_page.safe_execute(
                 "WiFi 6GHz MAC Filter",
                 webui_fn=lambda: wifi6_page.toggle_radio_and_apply(locator=wifi6_page.MAC_FILTER_ALLOW_RADIO) and \
                                  wifi6_page.toggle_radio_and_apply(locator=wifi6_page.MAC_FILTER_DISABLE_RADIO)
             )
 
-            # 9d. Device selection
+            # 9e. Device selection
             wifi6_page.safe_execute(
                 "WiFi 6GHz Device Selection",
                 webui_fn=lambda: wifi6_page.select_first_device_and_apply()
@@ -349,7 +435,8 @@ def main():
         # 17. ADMIN PASSWORD CONFIGURATION
         users_page.safe_execute(
             "Admin Password Update",
-            webui_fn=lambda: (users_page.navigate(), users_page.update_admin_password("SoftAtHome"))[1]
+            webui_fn=lambda: (users_page.navigate(), users_page.update_admin_password("SoftAtHome"))[1],
+            dm_fn=lambda dm: dm.set_admin_password("SoftAtHome")
         )
 
         logger.info("\n" + "=" * 60)

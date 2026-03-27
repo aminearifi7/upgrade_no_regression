@@ -15,7 +15,8 @@ class DMClient:
         self.logger = Logger().get_logger()
 
     def __enter__(self):
-        self.connect()
+        if not self.connect():
+            raise Exception(f"Failed to connect to SSH at {self.host}")
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
@@ -32,12 +33,16 @@ class DMClient:
                 port=self.port,
                 username=self.username,
                 password=self.password,
-                timeout=10
+                timeout=30,
+                look_for_keys=False,
+                allow_agent=False,
+                disabled_algorithms={'pubkeys': ['rsa-sha2-256', 'rsa-sha2-512']}
             )
             self.logger.info("SSH connection established.")
+            return True
         except Exception as e:
             self.logger.error(f"SSH connection failed: {e}")
-            raise
+            return False
 
     def disconnect(self):
         """Closes SSH connection."""
@@ -79,3 +84,70 @@ class DMClient:
         except Exception as e:
             self.logger.error(f"Failed to set SSIDs via ubus-cli: {e}")
             return False
+
+    def set_vap_ssid(self, vap, ssid):
+        """Sets the SSID for a specific VAP via ubus-cli as a fallback."""
+        self.logger.info(f"Setting SSID '{ssid}' for VAP '{vap}' via ubus-cli DM...")
+        cmd = f"ubus-cli 'Device.WiFi.SSID.{vap}.SSID={ssid}'"
+        try:
+            self.execute_command(cmd)
+            return True
+        except Exception:
+            return False
+
+    def set_vap_password(self, vap, password):
+        """Sets the password for a specific VAP via ubus-cli as a fallback."""
+        self.logger.info(f"Setting Password '{password}' for VAP '{vap}' via ubus-cli DM...")
+        cmd = f"ubus-cli 'Device.WiFi.AccessPoint.{vap}.Security.KeyPassphrase={password}'"
+        try:
+            self.execute_command(cmd)
+            return True
+        except Exception:
+            return False
+
+    def set_vap_security_mode(self, vap, mode="WPA3-Personal"):
+        """Sets the security mode for a specific VAP via ubus-cli as a fallback."""
+        self.logger.info(f"Setting Security Mode '{mode}' for VAP '{vap}' via ubus-cli DM...")
+        cmd = f"ubus-cli 'Device.WiFi.AccessPoint.{vap}.Security.ModeEnabled={mode}'"
+        try:
+            self.execute_command(cmd)
+            return True
+        except Exception:
+            return False
+
+    def set_admin_password(self, password):
+        """Sets the admin password via ubus-cli as a fallback."""
+        self.logger.info(f"Setting admin password via ubus-cli DM...")
+        cmd = f"ubus-cli 'Device.Users.User.1.Password={password}'"
+        try:
+            self.execute_command(cmd)
+            return True
+        except Exception:
+            return False
+
+    def configure_acs(self):
+        """Configures all ACS settings via ubus-cli as requested."""
+        self.logger.info("Configuring ACS/CWMP parameters via ubus-cli...")
+        
+        commands = [
+            "ManagementServer.?&",
+            "ManagementServer.URL=http://10.255.25.4/ACS",
+            "ManagementServer.Username=admin",
+            "ManagementServer.Password=cpetest",
+            "ManagementServer.ConnectionRequestUsername=softathome",
+            "ManagementServer.ConnectionRequestPassword=softathome",
+            "ManagementServer.PeriodicInformInterval=120",
+            "ManagementServer.AllowConnectionRequestFromAddress=",
+            "ManagementServer.EnableCWMP=1"
+        ]
+        
+        success = True
+        for cmd_body in commands:
+            cmd = f"ubus-cli '{cmd_body}'"
+            try:
+                self.execute_command(cmd)
+            except Exception as e:
+                self.logger.error(f"Failed to execute ACS command '{cmd}': {e}")
+                success = False
+        
+        return success

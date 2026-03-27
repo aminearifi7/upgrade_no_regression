@@ -10,8 +10,8 @@ class Wifi24Page(BasePage):
     URL_PATH = "#wifi/details/private:2"
 
     # Locators
-    SSID_INPUT = (By.XPATH, "//*[contains(translate(., 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'ssid')]//following::input[1]")
-    PASSWORD_INPUT = (By.XPATH, "//*[contains(translate(., 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'password')]//following::input[1]")
+    SSID_INPUT = (By.XPATH, '//*[@id="app-app-hgw"]/div/div[2]/div[2]/div[2]/div/div/div[2]/div[1]/div/div/div/div/div[1]/div/div[2]/div[1]/input')
+    PASSWORD_INPUT = (By.XPATH, '//*[@id="app-app-hgw"]/div/div[2]/div[2]/div[2]/div/div/div[2]/div[1]/div/div/div/div/div[2]/div/div[2]/div[1]/input')
     SECURITY_DROPDOWN_ICON = (By.XPATH, "//div[contains(@class, 'select-placeholder')]//span[contains(@class, 'f-icon_select')]")
     WPA3_PERSONAL_OPTION = (By.CSS_SELECTOR, "#app-app-hgw > div > div.page__container > div.main-content.page__main-content > div.wifi-page > div > div > div.page-view__content > div:nth-child(1) > div > div > div > div > div:nth-child(4) > div > div.label-field__content > div > div > div > div.basic-select__content-container > div > div:nth-child(2) > span")
     
@@ -48,18 +48,37 @@ class Wifi24Page(BasePage):
 
     def set_ssid(self, ssid):
         """Types the SSID into the input field using BasePage logic."""
-        return self.enter_text(self.SSID_INPUT, ssid)
+        self.enter_text(self.SSID_INPUT, ssid)
+        return True
 
     def set_password(self, password):
         """Types the password into the input field using BasePage logic."""
-        return self.enter_text(self.PASSWORD_INPUT, password)
+        self.enter_text(self.PASSWORD_INPUT, password)
+        return True
+
+    def set_ssid_and_save(self, ssid):
+        """Sets the SSID and clicks save immediately to validate specifically via error popups."""
+        if self.set_ssid(ssid):
+            return self.save_generic()
+        return False
+
+    def set_password_and_save(self, password):
+        """Sets the password and clicks save immediately to validate specifically via error popups."""
+        if self.set_password(password):
+            return self.save_generic()
+        return False
 
     def save_generic(self):
         """Clicks the Save button and waits for the standard 10s redirect."""
         self.logger.info("Clicking Save and waiting for redirect...")
         try:
             self.click(self.SAVE_BUTTON)
-            time.sleep(10)
+            
+            end_t = time.time() + 10
+            while time.time() < end_t:
+                self.check_for_unexpected_popups()
+                time.sleep(1)
+                
             self.navigate()
             return True
         except Exception as e:
@@ -90,15 +109,18 @@ class Wifi24Page(BasePage):
             
             # 4. Wait for redirect (User requested 10 seconds)
             self.logger.info("Waiting 10 seconds for automatic redirect/processing...")
-            time.sleep(10)
+            end_wait = time.time() + 10
+            while time.time() < end_wait:
+                self.check_for_unexpected_popups()
+                time.sleep(1)
             
             # 5. Re-navigate because Save redirects to main WiFi page
             self.logger.info("Re-navigating to WiFi 2.4GHz details page...")
             self.navigate()
             
             return True
-        except RecoveryHandledException:
-            self.logger.warning("Recovery happened during security mode selection/save.")
+        except Exception as e:
+            self.logger.warning(f"Recovery mapping or error during security mode selection: {e}")
             return False
 
     def select_first_device_and_apply(self):
